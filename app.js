@@ -1,0 +1,451 @@
+/* Tornadoes around Cleveland, TN — map + spot checker. Plain JS, Leaflet 1.9.4. */
+'use strict';
+
+// ---------- configuration
+const C = [35.1595, -84.8766];                       // downtown Cleveland
+const KX = 69.1 * Math.cos(C[0] * Math.PI / 180), KY = 69.1; // miles per degree
+const RADIUS = 40;                                    // miles covered by the data
+const FEATURES = window.CTM_FEATURES || {};           // optional layers switched on in config.js
+const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const EFW = [1.6, 2.2, 3.2, 4.4, 5.8];
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MLONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const WK = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const HOT_L = ['#cde2fb','#b7d3f6','#9ec5f4','#86b6ef','#6da7ec','#5598e7','#3987e5','#2a78d6','#256abf','#1c5cab','#184f95'];
+const HOT_D = ['#0d366b','#104281','#184f95','#1c5cab','#256abf','#2a78d6','#3987e5','#5598e7','#6da7ec','#86b6ef','#9ec5f4'];
+const MAJOR = new Set(['Cleveland','Chattanooga','Athens','Dalton, GA','Charleston','Benton','Ooltewah','Ringgold, GA','Etowah','Chatsworth, GA','Decatur','Georgetown','Ocoee','Apison']);
+
+// ---------- helpers
+const $ = s => document.querySelector(s);
+const X = lon => (lon - C[1]) * KX;
+const Y = lat => (lat - C[0]) * KY;
+const toLatLng = (x, y) => [C[0] + y / KY, C[1] + x / KX];
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, w) => n === 1 ? `1 ${w}` : `${n} ${w === 'tornado' ? 'tornadoe' : w === 'injury' ? 'injurie' : w}s`;
+function fmtDate(s, long) {
+  const [y, m, d] = s.split('-').map(Number);
+  const wd = WK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return long ? `${wd}, ${MONTHS[m - 1]} ${d}, ${y}` : `${MONTHS[m - 1]} ${d}, ${y}`;
+}
+const scaleName = t => (t.yr >= 2007 ? 'EF' : 'F') + (t.m < 0 ? '?' : t.m);
+const efVar = m => css(`--ef${Math.max(0, Math.min(4, m))}`);
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+  let u = L2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; u = Math.max(0, Math.min(1, u));
+  return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+}
+function trackDist(px, py, t) {
+  const p = t.xy; if (p.length === 1) return Math.hypot(px - p[0][0], py - p[0][1]);
+  let d = Infinity; for (let i = 1; i < p.length; i++) d = Math.min(d, segDist(px, py, p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]));
+  return d;
+}
+const store = {
+  get(k, f) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : f; } catch (e) { return f; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+};
+async function getJSON(url) { const r = await fetch(url, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+// ---------- state
+const S = { minRating: 0, era: 1950, layers: { paths: true, hot: true, wind: false, hail: false, flood: false, warn: true }, sel: null, pin: null, spot: null };
+let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {};
+
+// ---------- boot
+(async function boot() {
+  const [tor, towns] = await Promise.all([getJSON('data/tornadoes.json'), getJSON('data/towns.json')]);
+  META = tor; TOWNS = towns;
+  TOR = tor.tornadoes.map((t, id) => {
+    const pts = t.path || (t.pt ? [t.a] : [t.a, t.b]);
+    const xy = pts.map(p => [X(p[1]), Y(p[0])]);
+    const o = { ...t, id, pts, xy };
+    o.dist = trackDist(0, 0, o);
+    return o;
+  });
+  const opt = [];
+  if (FEATURES.wind) opt.push(getJSON('data/wind.json').then(d => { WIND = d; }).catch(() => {}));
+  if (FEATURES.hail) opt.push(getJSON('data/hail.json').then(d => { HAIL = d; }).catch(() => {}));
+  await Promise.all(opt);
+  initMap(); initControls(); renderAll();
+  if (FEATURES.warn) loadAlerts(); else $('#alerts').hidden = true;
+  renderNotes();
+})().catch(err => {
+  $('#panel').innerHTML = `<div class="t">The map data didn’t load</div><div class="s">Reload the page. If it keeps happening, the data files may be missing from the site.</div>`;
+  console.error(err);
+});
+
+const active = () => TOR.filter(t => t.yr >= S.era);
+const activeMap = () => active().filter(t => t.m >= S.minRating);
+const yearsLabel = () => `${Math.max(S.era, META.years[0])}–${META.years[1]}`;
+
+// ---------- map
+let map, hotLayer, trkLayer, ptLayer, windLayer, hailLayer, floodLayer, warnLayer, townLayer, ringLayer, renderer, hotRenderer;
+function initMap() {
+  map = L.map('map', { zoomControl: true, preferCanvas: true, tap: true }).setView(C, 10);
+  L.tileLayer(TILE_URL, { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+  map.createPane('hot'); map.getPane('hot').style.zIndex = 350;
+  map.createPane('flood'); map.getPane('flood').style.zIndex = 360;
+  map.createPane('warn'); map.getPane('warn').style.zIndex = 370;
+  renderer = L.canvas({ padding: 0.5 });
+  hotRenderer = L.canvas({ padding: 0.5, pane: 'hot' });
+  const warnRenderer = L.svg({ pane: 'warn' });
+  hotLayer = L.layerGroup().addTo(map);
+  ringLayer = L.layerGroup().addTo(map);
+  trkLayer = L.layerGroup().addTo(map);
+  ptLayer = L.layerGroup().addTo(map);
+  windLayer = L.layerGroup(); hailLayer = L.layerGroup();
+  warnLayer = L.layerGroup().addTo(map); warnLayer._r = warnRenderer;
+  townLayer = L.layerGroup().addTo(map);
+  [10, 20, 30].forEach(r => L.circle(C, { radius: r * 1609.34, renderer, interactive: false, color: css('--muted'), weight: 1, dashArray: '2 6', fill: false }).addTo(ringLayer));
+  if (FEATURES.flood) {
+    const FloodTiles = L.TileLayer.extend({
+      getTileUrl(c) {
+        const R = 6378137, o = Math.PI * R, s = 2 * o / Math.pow(2, c.z);
+        return FEATURES.flood.tileUrl([-o + c.x * s, o - (c.y + 1) * s, -o + (c.x + 1) * s, o - c.y * s].map(v => v.toFixed(2)));
+      }
+    });
+    floodLayer = new FloodTiles('', { opacity: 0.5, pane: 'flood', minZoom: 11, maxZoom: 18, attribution: 'Flood zones: <a href="https://msc.fema.gov/portal/home">FEMA</a>' });
+  }
+  map.on('click', e => checkSpot(e.latlng.lat, e.latlng.lng));
+  map.on('zoomend', () => { drawTowns(); if (S.layers.flood) renderLegend(); });
+  drawTowns();
+  const loc = L.control({ position: 'topleft' });
+  loc.onAdd = () => { const b = L.DomUtil.create('button', 'btn ghost'); b.type = 'button'; b.textContent = 'My location'; b.style.background = 'var(--surface)'; b.style.marginTop = '4px';
+    L.DomEvent.disableClickPropagation(b); b.onclick = locate; return b; };
+  loc.addTo(map);
+}
+function locate() {
+  if (!navigator.geolocation) { panelMsg('Location isn’t available', 'This browser doesn’t share location. Tap the map instead.'); return; }
+  panelMsg('Finding your location…', '');
+  navigator.geolocation.getCurrentPosition(p => { map.setView([p.coords.latitude, p.coords.longitude], 13); checkSpot(p.coords.latitude, p.coords.longitude, 'Your location'); },
+    () => panelMsg('Couldn’t get your location', 'Allow location access for this page, or tap the map instead.'), { enableHighAccuracy: true, timeout: 10000 });
+}
+function drawTowns() {
+  townLayer.clearLayers();
+  const z = map.getZoom();
+  if (z > 12) return; // street labels take over
+  TOWNS.forEach(t => {
+    if (!MAJOR.has(t.name) && z < 11) return;
+    L.circleMarker([t.lat, t.lon], { renderer, radius: t.name === 'Cleveland' ? 4 : 3, color: css('--surface'), weight: 1.5, fillColor: css('--ink'), fillOpacity: 1, interactive: false }).addTo(townLayer);
+  });
+}
+
+// ---------- drawing
+function drawTracks() {
+  trkLayer.clearLayers(); ptLayer.clearLayers();
+  if (!S.layers.paths) return;
+  const surf = css('--surface');
+  const list = activeMap().sort((a, b) => a.m - b.m);
+  list.forEach(t => {
+    const col = efVar(t.m), dim = S.sel && !S.sel.has(t.id);
+    const op = dim ? 0.15 : 1;
+    if (t.xy.length === 1) {
+      L.circleMarker(t.pts[0], { renderer, radius: 3 + Math.max(0, t.m) * 1.2, color: surf, weight: 1.5, fillColor: col, fillOpacity: op, opacity: op, interactive: false }).addTo(ptLayer);
+    } else {
+      L.polyline(t.pts, { renderer, color: surf, weight: EFW[Math.max(0, t.m)] + 3, opacity: op, interactive: false, lineCap: 'round' }).addTo(trkLayer);
+      L.polyline(t.pts, { renderer, color: col, weight: EFW[Math.max(0, t.m)], opacity: op, lineCap: 'round', interactive: false }).addTo(trkLayer);
+    }
+  });
+}
+let hotMax = 2;
+function drawHot() {
+  hotLayer.clearLayers();
+  const act = activeMap(); const STEP = 1.5, cells = [];
+  for (let gy = -RADIUS; gy <= RADIUS + 1e-6; gy += STEP) for (let gx = -RADIUS; gx <= RADIUS + 1e-6; gx += STEP) {
+    if (Math.hypot(gx, gy) > RADIUS + 1) continue;
+    let c = 0; for (const t of act) if (trackDist(gx, gy, t) <= 2) c++;
+    if (c >= 2) cells.push([gx, gy, c]);
+  }
+  hotMax = Math.max(2, ...cells.map(c => c[2]));
+  if (!S.layers.hot) return;
+  const ramp = isDark() ? HOT_D : HOT_L;
+  cells.forEach(([gx, gy, c]) => {
+    const col = ramp[Math.min(ramp.length - 1, Math.round((c - 2) / Math.max(1, hotMax - 2) * (ramp.length - 1)))];
+    L.rectangle([toLatLng(gx - STEP / 2, gy - STEP / 2), toLatLng(gx + STEP / 2, gy + STEP / 2)], { renderer: hotRenderer, stroke: false, fillColor: col, fillOpacity: 0.55, interactive: false }).addTo(hotLayer);
+  });
+}
+function drawPoints(kind) {
+  const layer = kind === 'wind' ? windLayer : hailLayer, data = kind === 'wind' ? WIND : HAIL;
+  layer.clearLayers();
+  if (!data || !S.layers[kind]) { map.removeLayer(layer); return; }
+  const col = css(kind === 'wind' ? '--wind' : '--hail'), surf = css('--surface');
+  data.reports.filter(r => r[2] >= S.era).forEach(r => {
+    L.circleMarker([r[0], r[1]], { renderer, radius: 3.2, color: surf, weight: 1, fillColor: col, fillOpacity: 0.85, interactive: false }).addTo(layer);
+  });
+  layer.addTo(map);
+}
+function drawFlood() { if (!floodLayer) return; S.layers.flood ? floodLayer.addTo(map) : map.removeLayer(floodLayer); }
+
+// ---------- legend
+function renderLegend() {
+  const ramp = isDark() ? HOT_D : HOT_L;
+  const sw = [0, 1, 2, 3, 4].map(m => `<span class="sw"><i style="height:${EFW[m]}px;background:var(--ef${m})"></i>${m}</span>`).join('');
+  let h = `<div class="row"><span>Rating (F/EF)</span>${sw}</div>`;
+  if (S.layers.hot) h += `<div class="row"><span>Paths within 2 mi</span><span>2</span><span class="ramp" style="background:linear-gradient(90deg,${ramp.join(',')})"></span><span>${hotMax}</span></div>`;
+  if (S.layers.wind && WIND) h += `<div class="row"><span class="dotkey" style="background:var(--wind)"></span><span>Damaging wind report</span></div>`;
+  if (S.layers.hail && HAIL) h += `<div class="row"><span class="dotkey" style="background:var(--hail)"></span><span>Hail report (1 in or larger)</span></div>`;
+  if (S.layers.flood && floodLayer) h += `<div class="row"><span>Flood zones</span><span class="sw"><i style="height:10px;background:rgb(0,230,255)"></i>High risk</span><span class="sw"><i style="height:10px;background:rgb(255,128,0)"></i>Moderate</span><span class="sw"><i style="height:10px;background:repeating-linear-gradient(135deg,rgb(255,0,0) 0 3px,transparent 3px 6px)"></i>Floodway</span>${map.getZoom() < 11 ? '<span>· zoom in to see them</span>' : ''}</div>`;
+  h += `<div class="row"><span class="sw"><svg width="20" height="8" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" stroke="currentColor" stroke-dasharray="2 4"/></svg>10, 20, 30 mi from downtown</span></div>`;
+  $('#legend').innerHTML = h;
+}
+
+// ---------- panel: track, report, spot
+function panelMsg(t, s) { $('#panel').innerHTML = `<div class="t">${t}</div>${s ? `<div class="s">${s}</div>` : ''}`; }
+function panelDefault() {
+  const n = activeMap().length;
+  panelMsg(`${n} tornadoes shown, ${yearsLabel()}`, 'Tap anywhere on the map to check that spot. Its nearest tornado paths are listed there, with details.');
+}
+function pillFor(t) {
+  const light = isDark() ? t.m <= 1 : t.m >= 2;
+  return `<span class="pill" style="background:var(--ef${Math.max(0, t.m)});color:${light ? '#fff' : '#15191c'}">${scaleName(t)}</span>`;
+}
+function selectTrack(t) {
+  S.sel = new Set([t.id]); drawTracks();
+  const w = t.w ? `, up to ${t.w} yd wide` : '';
+  const size = t.xy.length === 1 ? `Touchdown point only; ${t.len} mi path recorded` : `${t.len} mi path${w}`;
+  const src = t.path ? 'Path traced from the National Weather Service damage survey.' : (t.xy.length > 1 ? 'Drawn as a straight line from start to end.' : '');
+  $('#panel').innerHTML = `
+    <div class="t">${pillFor(t)}${fmtDate(t.ld, true)}${t.lt ? ' · ' + t.lt : ''}</div>
+    <div class="s">${size}. ${plural(t.f, 'death')}, ${plural(t.i, 'injury')} along the whole path.</div>
+    <div class="s">${t.dist < 0.5 ? 'Passed through downtown Cleveland' : `Came within ${t.dist.toFixed(1)} mi of downtown Cleveland`}${t.st ? ' · started in ' + t.st : ''}. ${src}</div>
+    <div class="row-actions">${S.spot ? '<button class="chip" id="back">Back to this spot</button>' : ''}<button class="chip" id="clr">Clear selection</button></div>`;
+  $('#clr').onclick = clearSel; if (S.spot) $('#back').onclick = () => { S.sel = null; drawTracks(); renderSpot(); };
+}
+function clearSel() { S.sel = null; drawTracks(); if (S.spot) renderSpot(); else panelDefault(); }
+
+// spot check
+function spotStats(lat, lon) {
+  const px = X(lon), py = Y(lat);
+  const tor = active().map(t => ({ t, d: trackDist(px, py, t) }));
+  const within = r => tor.filter(o => o.d <= r);
+  const w5 = within(5).sort((a, b) => b.t.m - a.t.m || b.t.ld.localeCompare(a.t.ld));
+  const byDist = tor.slice().sort((a, b) => a.d - b.d), closest = byDist[0];
+  const pts = (data, r) => data ? data.reports.filter(x => x[2] >= S.era && Math.hypot(X(x[1]) - px, Y(x[0]) - py) <= r) : null;
+  const wind3 = pts(WIND, 3), hail3 = pts(HAIL, 3);
+  return {
+    lat, lon, down: Math.hypot(px, py), n1: within(1).length, n3: within(3).length, n5: within(5).length,
+    ef2: within(3).filter(o => o.t.m >= 2).length, strongest: w5[0] ? w5[0].t : null, closest, nearest: byDist.filter(o => o.d <= 3).slice(0, 4),
+    wind3: wind3 ? wind3.length : null, windMax: wind3 && wind3.length ? Math.max(...wind3.map(x => x[3] || 0)) : null,
+    hail3: hail3 ? hail3.length : null, hailMax: hail3 && hail3.length ? Math.max(...hail3.map(x => x[3])) : null,
+    outside: Math.hypot(px, py) > RADIUS - 3
+  };
+}
+function checkSpot(lat, lon, label) {
+  S.spot = { lat, lon, label: label || '' };
+  if (S.pin) S.pin.setLatLng([lat, lon]); else S.pin = L.marker([lat, lon], { keyboard: false }).addTo(map);
+  S.sel = null; drawTracks();
+  renderSpot();
+  if (FEATURES.flood) floodAt(lat, lon).then(z => { if (S.spot && S.spot.lat === lat && S.spot.lon === lon) { S.spot.flood = z; renderSpot(); } });
+}
+function floodText(z) {
+  if (z === undefined) return FEATURES.flood ? 'Checking FEMA…' : '—';
+  if (z === null) return 'Couldn’t load';
+  return z;
+}
+function renderSpot() {
+  const s = spotStats(S.spot.lat, S.spot.lon), sp = S.spot;
+  const strong = s.strongest ? `${scaleName(s.strongest)} on ${fmtDate(s.strongest.ld)}` : 'None within 5 mi';
+  const close = s.closest ? `${s.closest.d.toFixed(1)} mi away (${scaleName(s.closest.t)}, ${fmtDate(s.closest.t.ld)})` : '—';
+  let facts = `<li><span>Strongest (5 mi)</span><span>${strong}</span></li><li><span>Closest path</span><span>${close}</span></li>`;
+  facts += `<li><span>EF2+ in 3 mi</span><span>${s.ef2}</span></li>`;
+  if (s.wind3 !== null) facts += `<li><span>Wind reports</span><span>${s.wind3} within 3 mi${s.windMax ? `, strongest ${s.windMax} mph` : ''}</span></li>`;
+  if (s.hail3 !== null) facts += `<li><span>Hail reports</span><span>${s.hail3} within 3 mi${s.hailMax ? `, largest ${s.hailMax} in` : ''}</span></li>`;
+  if (FEATURES.flood) facts += `<li><span>Flood zone</span><span>${esc(floodText(sp.flood))}</span></li>`;
+  facts += `<li><span>To downtown</span><span>${s.down.toFixed(1)} mi</span></li>`;
+  $('#panel').innerHTML = `
+    <div class="t">${sp.label ? esc(sp.label) : 'This spot'} <span class="s" style="font-family:var(--font-body);font-size:.8rem">${sp.lat.toFixed(4)}, ${sp.lon.toFixed(4)} · ${yearsLabel()}</span></div>
+    ${s.outside ? '<div class="s" style="color:var(--warn)">This spot is near or past the 40-mile edge of the data, so counts here are incomplete.</div>' : ''}
+    <div class="stats">
+      <div class="stat"><b>${s.n1}</b><span>tornado paths within 1 mi</span></div>
+      <div class="stat"><b>${s.n3}</b><span>within 3 mi</span></div>
+      <div class="stat"><b>${s.n5}</b><span>within 5 mi</span></div>
+    </div>
+    <ul class="facts">${facts}</ul>
+    ${s.nearest.length ? `<div class="row-actions"><span class="s">Nearest paths:</span>${s.nearest.map(o => `<button class="chip" data-trk="${o.t.id}">${scaleName(o.t)} · ${o.t.yr} · ${o.d.toFixed(1)} mi</button>`).join('')}</div>` : ''}
+    <div class="row-actions"><input id="spotname" maxlength="40" placeholder="Name this place, e.g. 123 Oak St" value="${esc(sp.label || '')}" aria-label="Place name"><button class="btn" id="savespot">Save to compare</button><button class="chip" id="clearspot">Clear</button></div>`;
+  document.querySelectorAll('[data-trk]').forEach(b => b.onclick = () => selectTrack(TOR[+b.dataset.trk]));
+  $('#savespot').onclick = () => { savePlace($('#spotname').value.trim() || `Spot ${listPlaces().length + 1}`, sp.lat, sp.lon, sp.flood); };
+  $('#clearspot').onclick = () => { S.spot = null; if (S.pin) { map.removeLayer(S.pin); S.pin = null; } panelDefault(); };
+}
+
+// ---------- flood zone lookup (FEMA)
+async function floodAt(lat, lon) {
+  try {
+    const u = FEATURES.flood.query(lat, lon);
+    const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    return FEATURES.flood.describe(j);
+  } catch (e) { return null; }
+}
+
+// ---------- saved places
+function listPlaces() { return store.get('ctm.places', []); }
+function savePlace(name, lat, lon, flood) {
+  const list = listPlaces(); list.push({ id: Date.now(), name, lat, lon, flood: flood === undefined ? undefined : flood });
+  store.set('ctm.places', list); renderCompare();
+  $('#savespot').textContent = 'Saved'; $('#savespot').disabled = true;
+  if (FEATURES.flood && flood === undefined) floodAt(lat, lon).then(z => { const l = listPlaces(); const p = l.find(x => x.lat === lat && x.lon === lon && x.name === name); if (p) { p.flood = z; store.set('ctm.places', l); renderCompare(); } });
+}
+function renderCompare() {
+  const list = listPlaces(), el = $('#compare');
+  if (!list.length) { el.innerHTML = `<div class="empty">No saved places yet. Tap the map, name the spot and press “Save to compare.” Try a few addresses you’re considering.</div>`; return; }
+  const st = list.map(p => ({ p, s: spotStats(p.lat, p.lon) }));
+  const rows = [
+    ['Paths within 1 mi', o => o.s.n1, true], ['Paths within 3 mi', o => o.s.n3, true], ['Paths within 5 mi', o => o.s.n5, true],
+    ['EF2+ within 3 mi', o => o.s.ef2, true],
+    ['Strongest within 5 mi', o => o.s.strongest ? `${scaleName(o.s.strongest)} (${o.s.strongest.yr})` : 'None', false],
+    ['Closest path', o => o.s.closest ? `${o.s.closest.d.toFixed(1)} mi` : '—', false]
+  ];
+  if (WIND) rows.push(['Wind reports, 3 mi', o => o.s.wind3, true]);
+  if (HAIL) rows.push(['Hail reports, 3 mi', o => o.s.hail3, true]);
+  if (FEATURES.flood) rows.push(['FEMA flood zone', o => floodText(o.p.flood), false]);
+  rows.push(['To downtown', o => `${o.s.down.toFixed(1)} mi`, false]);
+  let h = `<div class="cmpwrap"><table class="cmp"><thead><tr><th></th>${st.map(o => `<th scope="col">${esc(o.p.name)}<br><button data-go="${o.p.id}">Show</button> · <button data-del="${o.p.id}">Remove</button></th>`).join('')}</tr></thead><tbody>`;
+  rows.forEach(([label, f, num]) => {
+    const vals = st.map(f), min = num && st.length > 1 ? Math.min(...vals) : null;
+    h += `<tr><th scope="row">${label}</th>${vals.map(v => `<td class="${num && v === min ? 'best' : ''}">${esc(v)}</td>`).join('')}</tr>`;
+  });
+  h += `</tbody></table></div><p class="s" style="font-size:.8rem;color:var(--muted);margin-top:6px">Bold marks the lowest count in each row. Years: ${yearsLabel()}.</p>`;
+  el.innerHTML = h;
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.set('ctm.places', listPlaces().filter(p => String(p.id) !== b.dataset.del)); renderCompare(); });
+  el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const p = listPlaces().find(x => String(x.id) === b.dataset.go); if (!p) return;
+    map.setView([p.lat, p.lon], 13); S.spot = { lat: p.lat, lon: p.lon, label: p.name, flood: p.flood }; if (S.pin) S.pin.setLatLng([p.lat, p.lon]); else S.pin = L.marker([p.lat, p.lon]).addTo(map);
+    renderSpot(); $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+}
+
+// ---------- summary sections
+function renderTiles() {
+  const a = active(), n10 = a.filter(t => t.dist <= 10), ef3 = n10.filter(t => t.m >= 3).length;
+  const apr = a.filter(t => +t.ld.slice(5, 7) === 4).length;
+  const night = a.filter(t => { const m = /^(\d+):\d+ (AM|PM)$/.exec(t.lt || ''); if (!m) return false; let h = +m[1] % 12 + (m[2] === 'PM' ? 12 : 0); return h >= 20 || h < 6; }).length;
+  const timed = a.filter(t => t.lt).length || 1;
+  $('#tiles').innerHTML = `
+    <div class="tile"><b>${a.length}</b><span>tornadoes within 40 miles of downtown, ${yearsLabel()}</span></div>
+    <div class="tile"><b>${n10.length}</b><span>came within 10 miles of downtown, and ${ef3} of those were rated F3/EF3 or stronger</span></div>
+    <div class="tile"><b>${Math.round(apr / Math.max(1, a.length) * 100)}%</b><span>happened in April, and ${Math.round(night / timed * 100)}% struck at night (8 pm–6 am)</span></div>`;
+  $('#yearspan').textContent = `Records ${yearsLabel()}`;
+}
+function renderPlaces() {
+  const a = active();
+  const rows = TOWNS.map(t => { const px = X(t.lon), py = Y(t.lat); const near = a.filter(k => trackDist(px, py, k) <= 3);
+    return { ...t, n3: near.length, ef2: near.filter(k => k.m >= 2).length, down: Math.hypot(px, py) }; })
+    .filter(t => t.n3 > 0 && t.down <= 26 && !['East Cleveland', 'South Cleveland'].includes(t.name))
+    .sort((p, q) => q.n3 - p.n3 || q.ef2 - p.ef2).slice(0, 14);
+  const max = Math.max(1, ...rows.map(t => t.n3)), el = $('#places'); el.innerHTML = '';
+  rows.forEach(t => {
+    const b = document.createElement('button'); b.className = 'place'; const lo = t.n3 - t.ef2;
+    b.innerHTML = `<span class="nm">${t.name}<small>${t.down < 0.5 ? 'downtown' : t.down.toFixed(1) + ' mi away'}</small></span>
+      <span class="bar" style="width:${t.n3 / max * 100}%">${t.ef2 ? `<i style="flex:${t.ef2};background:var(--ef3)"></i>` : ''}${lo ? `<i style="flex:${lo};background:var(--ef0)"></i>` : ''}</span>
+      <span class="v"><b>${t.n3}</b> · ${t.ef2} EF2+</span>`;
+    b.setAttribute('aria-label', `${t.name}: ${t.n3} paths within 3 miles, ${t.ef2} rated 2 or stronger`);
+    b.onclick = () => { map.setView([t.lat, t.lon], 12); checkSpot(t.lat, t.lon, t.name); $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    el.appendChild(b);
+  });
+}
+function renderDays() {
+  const g = new Map();
+  active().forEach(t => { const d = g.get(t.ld) || { date: t.ld, cnt: 0, n10: 0, mx: -1, fat: 0, inj: 0, near: 1e9, yr: t.yr, ids: [] };
+    d.cnt++; d.n10 += t.dist <= 10 ? 1 : 0; d.mx = Math.max(d.mx, t.m); d.fat += t.f; d.inj += t.i; d.near = Math.min(d.near, t.dist); d.ids.push(t.id); g.set(t.ld, d); });
+  const days = [...g.values()].sort((a, b) => b.n10 - a.n10 || b.mx - a.mx || b.cnt - a.cnt).slice(0, 6);
+  const named = { '2011-04-27': 'The April 2011 Super Outbreak.', '1974-04-03': 'The 1974 Super Outbreak.', '2020-04-12': 'The Easter Sunday outbreak.' };
+  const el = $('#days'); el.innerHTML = '';
+  days.forEach(d => {
+    const div = document.createElement('div'); div.className = 'day'; div.style.borderLeftColor = `var(--ef${Math.max(0, d.mx)})`;
+    div.innerHTML = `<div class="t">${fmtDate(d.date, true)}</div>
+      <div class="s">${named[d.date] || ''} ${plural(d.cnt, 'tornado')} within 40 miles, ${d.n10} within 10 miles; strongest ${(d.yr >= 2007 ? 'EF' : 'F') + d.mx}. Closest came ${d.near.toFixed(1)} mi from downtown.</div>
+      <div class="s">${plural(d.fat, 'death')} and ${plural(d.inj, 'injury')} across those tornadoes’ full paths.</div>
+      <button class="chip">Show on map</button>`;
+    div.querySelector('button').onclick = () => {
+      S.minRating = 0; syncChips(); S.layers.paths = true; syncChips(); S.sel = new Set(d.ids); drawTracks(); drawHot(); renderLegend();
+      panelMsg(fmtDate(d.date, true), `Highlighting ${plural(d.ids.length, 'tornado')} from this day. Tap one for details.`);
+      $('#panel').insertAdjacentHTML('beforeend', '<div class="row-actions"><button class="chip" id="clr">Clear selection</button></div>'); $('#clr').onclick = clearSel;
+      map.setView(C, 9); $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    el.appendChild(div);
+  });
+}
+function renderMonths() {
+  const a = active(), m = Array(12).fill(0); a.forEach(t => m[+t.ld.slice(5, 7) - 1]++);
+  const W = 640, H = 220, Lp = 34, R = 8, T = 22, B = 26, svg = $('#months');
+  const top = Math.max(10, Math.ceil(Math.max(...m) / 20) * 20), step = top / 4;
+  const y = v => (H - B) - v / top * (H - B - T);
+  const bw = (W - Lp - R) / 12, w = bw * 0.62;
+  let h = '';
+  for (let i = 0; i <= 4; i++) { const v = step * i; h += `<line class="gridl" x1="${Lp}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${Lp - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`; }
+  const hi = m.indexOf(Math.max(...m));
+  m.forEach((v, i) => {
+    const x0 = Lp + i * bw + (bw - w) / 2, y0 = y(v), hgt = (H - B) - y0, rr = Math.min(4, hgt, w / 2);
+    if (v > 0) h += `<path class="mbar${i === hi ? ' hi' : ''}" d="M${x0},${H - B} V${y0 + rr} Q${x0},${y0} ${x0 + rr},${y0} H${x0 + w - rr} Q${x0 + w},${y0} ${x0 + w},${y0 + rr} V${H - B} Z"><title>${MLONG[i]}: ${v} tornadoes</title></path>`;
+    h += `<text class="axis" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MONTHS[i]}</text>`;
+    if (i === hi || i === 9) h += `<text class="val" x="${x0 + w / 2}" y="${y0 - 6}" text-anchor="middle">${v}</text>`;
+  });
+  svg.innerHTML = h;
+  const spring = m[2] + m[3] + m[4], fall = m[9] + m[10] + m[11], tot = a.length;
+  $('#whentext').textContent = `Within 40 miles, ${spring} of ${tot} tornadoes came in March through May, and April alone had ${m[3]}. October through December added ${fall} more, often from fast-moving cold-season storms. Many touch down after dark, so a weather radio or phone alerts that wake you up matter here.`;
+}
+function renderTable() {
+  const a = active(), tb = $('#tbl tbody'); tb.innerHTML = '';
+  $('#tsum').textContent = `All ${a.length} tornadoes as a table`;
+  a.slice().sort((p, q) => q.ld.localeCompare(p.ld)).forEach(t => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${fmtDate(t.ld)}</td><td>${scaleName(t)}</td><td class="num">${t.dist.toFixed(1)} mi</td><td class="num">${t.len} mi</td><td class="num">${t.w ? t.w + ' yd' : '–'}</td><td class="num">${t.f}</td><td class="num">${t.i}</td><td>${t.path ? 'NWS survey' : 'SPC'}</td>`;
+    tb.appendChild(tr);
+  });
+}
+function renderNotes() {
+  const n = [
+    `Tornadoes: NOAA Storm Prediction Center database (${esc(META.source)}), ${META.years[0]}–${META.years[1]}${META.extra ? '; ' + esc(META.extra) : ''}.`,
+    'Most paths are drawn as straight lines between the recorded start and end points; real paths curve. Paths marked “NWS survey” follow the National Weather Service’s traced damage path. Tornadoes with only a touchdown point show as dots.',
+    'Ratings before 2007 use the original Fujita (F) scale, shown on the same 0–5 scale as today’s Enhanced Fujita (EF) ratings. Older records were often placed at a town center and rated less consistently.',
+    'Weak tornadoes were badly undercounted before Doppler radar arrived in the 1990s. Use “Since 1990” for the more complete record.',
+    'Hotspots count how many paths passed within 2 miles of each point. Spot checks measure from the nearest point on each path. Neither is a forecast for any single address.'
+  ];
+  (FEATURES.notes || []).forEach(x => n.push(x));
+  n.push('Map tiles © OpenStreetMap contributors. Saved places stay in your browser only.');
+  $('#notes').innerHTML = n.map(x => `<li>${x}</li>`).join('');
+}
+
+// ---------- live alerts (NWS)
+async function loadAlerts() {
+  const el = $('#alerts');
+  try {
+    const list = await FEATURES.warn.fetch();
+    warnLayer.clearLayers();
+    if (!list.length) { el.className = 'alerts'; el.innerHTML = `<div class="t"><span class="dot"></span>No active weather warnings or watches for the Cleveland area</div><small>From the National Weather Service · checked ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · refreshes every 2 minutes</small>`; }
+    else {
+      el.className = 'alerts on';
+      el.innerHTML = `<div class="t"><span class="dot"></span>${plural(list.length, 'active alert')} for the Cleveland area</div><ul>${list.map(a => `<li><b>${esc(a.event)}</b> until ${esc(a.until)}${a.areas ? ` · ${esc(a.areas)}` : ''}</li>`).join('')}</ul><small>From the National Weather Service · checked ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · <a href="${FEATURES.warn.link}" target="_blank" rel="noopener">Full details at weather.gov</a></small>`;
+      list.forEach(a => { if (a.geometry) L.geoJSON(a.geometry, { renderer: warnLayer._r, style: { color: css('--warn'), weight: 2, fillOpacity: 0.08 }, interactive: false }).addTo(warnLayer); });
+    }
+    $('[data-layer="warn"]').hidden = !list.some(a => a.geometry);
+  } catch (e) {
+    el.className = 'alerts'; el.innerHTML = `<div class="t"><span class="dot" style="background:var(--muted)"></span>Couldn’t check current warnings</div><small>Check <a href="${FEATURES.warn.link}" target="_blank" rel="noopener">weather.gov</a> directly. This page will try again in 2 minutes.</small>`;
+  }
+  setTimeout(loadAlerts, 120000);
+}
+
+// ---------- controls
+function syncChips() {
+  document.querySelectorAll('[data-min]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.min === S.minRating));
+  document.querySelectorAll('[data-era]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.era === S.era));
+  document.querySelectorAll('[data-layer]').forEach(b => b.setAttribute('aria-pressed', !!S.layers[b.dataset.layer]));
+}
+function initControls() {
+  if (WIND) $('[data-layer="wind"]').hidden = false;
+  if (HAIL) $('[data-layer="hail"]').hidden = false;
+  if (floodLayer) $('[data-layer="flood"]').hidden = false;
+  document.querySelectorAll('[data-min]').forEach(b => b.onclick = () => { S.minRating = +b.dataset.min; S.sel = null; syncChips(); drawTracks(); drawHot(); renderLegend(); if (!S.spot) panelDefault(); });
+  document.querySelectorAll('[data-era]').forEach(b => b.onclick = () => { S.era = +b.dataset.era; S.sel = null; syncChips(); renderAll(); });
+  document.querySelectorAll('[data-layer]').forEach(b => b.onclick = () => {
+    const k = b.dataset.layer; S.layers[k] = !S.layers[k]; syncChips();
+    if (k === 'paths') drawTracks(); if (k === 'hot') drawHot(); if (k === 'wind' || k === 'hail') drawPoints(k); if (k === 'flood') drawFlood();
+    if (k === 'warn') S.layers.warn ? warnLayer.addTo(map) : map.removeLayer(warnLayer);
+    renderLegend();
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
+}
+function renderAll() {
+  drawHot(); drawTracks(); drawPoints('wind'); drawPoints('hail'); drawFlood(); renderLegend();
+  renderTiles(); renderPlaces(); renderDays(); renderMonths(); renderTable(); renderCompare();
+  if (S.spot) renderSpot(); else panelDefault();
+}

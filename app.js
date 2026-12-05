@@ -49,7 +49,7 @@ async function getJSON(url) { const r = await fetch(url, { cache: 'no-cache' });
 
 // ---------- state
 const S = { minRating: 0, era: 1950, layers: { paths: true, hot: true, wind: false, hail: false, flood: false, warn: true }, sel: null, pin: null, spot: null };
-let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {};
+let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {}, UPD = {};
 
 // ---------- boot
 (async function boot() {
@@ -63,10 +63,11 @@ let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {};
     return o;
   });
   const opt = [];
+  opt.push(getJSON('data/meta.json').then(d => { UPD = d || {}; }).catch(() => {}));
   if (FEATURES.wind) opt.push(getJSON('data/wind.json').then(d => { WIND = d; }).catch(() => {}));
   if (FEATURES.hail) opt.push(getJSON('data/hail.json').then(d => { HAIL = d; }).catch(() => {}));
   await Promise.all(opt);
-  initMap(); initControls(); renderAll();
+  initMap(); initControls(); renderAll(); readLink();
   if (FEATURES.warn) loadAlerts(); else $('#alerts').hidden = true;
   renderNotes();
 })().catch(err => {
@@ -262,9 +263,10 @@ function renderSpot() {
     </div>
     <ul class="facts">${facts}</ul>
     ${s.nearest.length ? `<div class="row-actions"><span class="s">Nearest paths:</span>${s.nearest.map(o => `<button class="chip" data-trk="${o.t.id}">${scaleName(o.t)} · ${o.t.yr} · ${o.d.toFixed(1)} mi</button>`).join('')}</div>` : ''}
-    <div class="row-actions"><input id="spotname" maxlength="40" placeholder="Name this place, e.g. 123 Oak St" value="${esc(sp.label || '')}" aria-label="Place name"><button class="btn" id="savespot">Save to compare</button><button class="chip" id="clearspot">Clear</button></div>`;
+    <div class="row-actions"><input id="spotname" maxlength="40" placeholder="Name this place, e.g. 123 Oak St" value="${esc(sp.label || '')}" aria-label="Place name"><button class="btn" id="savespot">Save to compare</button><button class="chip" id="sharespot">Share link</button><button class="chip" id="clearspot">Clear</button></div><div id="sharebox"></div>`;
   document.querySelectorAll('[data-trk]').forEach(b => b.onclick = () => selectTrack(TOR[+b.dataset.trk]));
   $('#savespot').onclick = () => { savePlace($('#spotname').value.trim() || `Spot ${listPlaces().length + 1}`, sp.lat, sp.lon, sp.flood); };
+  $('#sharespot').onclick = () => { const q = new URLSearchParams({ at: `${sp.lat.toFixed(5)},${sp.lon.toFixed(5)}`, z: map.getZoom() }); const nm = $('#spotname').value.trim(); if (nm) q.set('n', nm); shareLink(q, $('#sharespot'), nm || 'A spot near Cleveland, TN'); };
   $('#clearspot').onclick = () => { S.spot = null; if (S.pin) { map.removeLayer(S.pin); S.pin = null; } panelDefault(); };
 }
 
@@ -305,8 +307,9 @@ function renderCompare() {
     const vals = st.map(f), min = num && st.length > 1 ? Math.min(...vals) : null;
     h += `<tr><th scope="row">${label}</th>${vals.map(v => `<td class="${num && v === min ? 'best' : ''}">${esc(v)}</td>`).join('')}</tr>`;
   });
-  h += `</tbody></table></div><p class="s" style="font-size:.8rem;color:var(--muted);margin-top:6px">Bold marks the lowest count in each row. Years: ${yearsLabel()}.</p>`;
+  h += `</tbody></table></div><p class="s" style="font-size:.8rem;color:var(--muted);margin-top:6px">Bold marks the lowest count in each row. Years: ${yearsLabel()}.</p><div class="row-actions" style="margin-top:8px"><button class="chip" id="shareplaces">Share these places</button></div><div id="sharebox2"></div>`;
   el.innerHTML = h;
+  $('#shareplaces').onclick = () => { const q = new URLSearchParams({ places: list.map(p => [p.name.replace(/[~|]/g, ' '), p.lat.toFixed(5), p.lon.toFixed(5)].join('~')).join('|') }); shareLink(q, $('#shareplaces'), 'Places near Cleveland, TN', '#sharebox2'); };
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.set('ctm.places', listPlaces().filter(p => String(p.id) !== b.dataset.del)); renderCompare(); });
   el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const p = listPlaces().find(x => String(x.id) === b.dataset.go); if (!p) return;
     map.setView([p.lat, p.lon], 13); S.spot = { lat: p.lat, lon: p.lon, label: p.name, flood: p.flood }; if (S.pin) S.pin.setLatLng([p.lat, p.lon]); else S.pin = L.marker([p.lat, p.lon]).addTo(map);
@@ -323,7 +326,7 @@ function renderTiles() {
     <div class="tile"><b>${a.length}</b><span>tornadoes within 40 miles of downtown, ${yearsLabel()}</span></div>
     <div class="tile"><b>${n10.length}</b><span>came within 10 miles of downtown, and ${ef3} of those were rated F3/EF3 or stronger</span></div>
     <div class="tile"><b>${Math.round(apr / Math.max(1, a.length) * 100)}%</b><span>happened in April, and ${Math.round(night / timed * 100)}% struck at night (8 pm–6 am)</span></div>`;
-  $('#yearspan').textContent = `Records ${yearsLabel()}`;
+  $('#yearspan').textContent = `Records ${yearsLabel()}${UPD.updated ? ' · data checked ' + fmtDate(UPD.updated) : ''}`;
 }
 function renderPlaces() {
   const a = active();
@@ -388,7 +391,7 @@ function renderTable() {
   $('#tsum').textContent = `All ${a.length} tornadoes as a table`;
   a.slice().sort((p, q) => q.ld.localeCompare(p.ld)).forEach(t => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${fmtDate(t.ld)}</td><td>${scaleName(t)}</td><td class="num">${t.dist.toFixed(1)} mi</td><td class="num">${t.len} mi</td><td class="num">${t.w ? t.w + ' yd' : '–'}</td><td class="num">${t.f}</td><td class="num">${t.i}</td><td>${t.path ? 'NWS survey' : 'SPC'}</td>`;
+    tr.innerHTML = `<td>${fmtDate(t.ld)}</td><td>${scaleName(t)}</td><td class="num">${t.dist.toFixed(1)} mi</td><td class="num">${t.len} mi</td><td class="num">${t.w ? t.w + ' yd' : '–'}</td><td class="num">${t.f}</td><td class="num">${t.i}</td><td>${t.src === 'prelim' ? 'Preliminary' : t.src === 'nws' ? 'NWS survey' : 'SPC'}</td>`;
     tb.appendChild(tr);
   });
 }
@@ -401,6 +404,11 @@ function renderNotes() {
     'Hotspots count how many paths passed within 2 miles of each point. Spot checks measure from the nearest point on each path. Neither is a forecast for any single address.'
   ];
   (FEATURES.notes || []).forEach(x => n.push(x));
+  if (UPD.updated) {
+    const y = (UPD.prelim_from || '').slice(0, 4);
+    n.push(UPD.prelim_tornadoes ? `${plural(UPD.prelim_tornadoes, 'tornado')} since January 1, ${y} come from preliminary National Weather Service reports and may change when NOAA publishes the official record.` : `As of ${fmtDate(UPD.updated)}, preliminary National Weather Service reports show no tornadoes within 40 miles since January 1, ${y}. The official record for ${y} isn’t out yet.`);
+    n.push(`The data is checked automatically every Monday; last checked ${fmtDate(UPD.updated)}.`);
+  }
   n.push('Map tiles © OpenStreetMap contributors. Saved places stay in your browser only.');
   $('#notes').innerHTML = n.map(x => `<li>${x}</li>`).join('');
 }
@@ -448,4 +456,37 @@ function renderAll() {
   drawHot(); drawTracks(); drawPoints('wind'); drawPoints('hail'); drawFlood(); renderLegend();
   renderTiles(); renderPlaces(); renderDays(); renderMonths(); renderTable(); renderCompare();
   if (S.spot) renderSpot(); else panelDefault();
+}
+
+// ---------- shareable links
+async function shareLink(q, btn, title, boxSel) {
+  const url = `${location.origin}${location.pathname}?${q.toString()}`;
+  const box = $(boxSel || '#sharebox');
+  try {
+    if (navigator.share) { await navigator.share({ title, url }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); btn.textContent = 'Link copied'; setTimeout(() => { btn.textContent = btn.id === 'shareplaces' ? 'Share these places' : 'Share link'; }, 2500); }
+  catch (e) { if (box) box.innerHTML = `<input readonly value="${esc(url)}" aria-label="Link to copy" style="width:100%;margin-top:6px;font:inherit;font-size:.85rem;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)">`; }
+}
+function readLink() {
+  const q = new URLSearchParams(location.search);
+  const at = (q.get('at') || '').split(',').map(Number);
+  if (at.length === 2 && at.every(Number.isFinite) && Math.abs(at[0] - C[0]) < 2 && Math.abs(at[1] - C[1]) < 2) {
+    const z = Math.min(18, Math.max(8, +q.get('z') || 13));
+    map.setView(at, z); checkSpot(at[0], at[1], (q.get('n') || '').slice(0, 40));
+    setTimeout(() => $('#map').scrollIntoView({ block: 'start' }), 300);
+  }
+  const pl = (q.get('places') || '').split('|').map(x => x.split('~')).filter(x => x.length === 3)
+    .map(([n, a, b]) => ({ name: n.slice(0, 40) || 'Shared place', lat: +a, lon: +b })).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat - C[0]) < 2 && Math.abs(p.lon - C[1]) < 2).slice(0, 12);
+  if (pl.length) {
+    const have = listPlaces(), fresh = pl.filter(p => !have.some(h => Math.abs(h.lat - p.lat) < 1e-5 && Math.abs(h.lon - p.lon) < 1e-5));
+    if (!fresh.length) return;
+    const div = document.createElement('div'); div.className = 'empty'; div.style.borderStyle = 'solid';
+    div.innerHTML = `<b>Someone shared ${plural(fresh.length, 'place')} with you:</b> ${fresh.map(p => esc(p.name)).join(', ')}.<div class="row-actions" style="margin-top:8px"><button class="btn" id="addshared">Add to my list</button><button class="chip" id="noshared">No thanks</button></div>`;
+    $('#compare').before(div);
+    $('#addshared').onclick = () => { const l = listPlaces(); fresh.forEach((p, k) => l.push({ id: Date.now() + k, ...p })); store.set('ctm.places', l); div.remove(); renderCompare();
+      if (FEATURES.flood) fresh.forEach(p => floodAt(p.lat, p.lon).then(z => { const l2 = listPlaces(); const x = l2.find(h => h.lat === p.lat && h.lon === p.lon); if (x) { x.flood = z; store.set('ctm.places', l2); renderCompare(); } })); };
+    $('#noshared').onclick = () => div.remove();
+    setTimeout(() => div.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
+  }
 }

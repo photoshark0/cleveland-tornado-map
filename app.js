@@ -48,8 +48,8 @@ const store = {
 async function getJSON(url) { const r = await fetch(url, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
 
 // ---------- state
-const S = { minRating: 0, era: 1950, layers: { paths: true, hot: true, wind: false, hail: false, flood: false, warn: true }, sel: null, pin: null, spot: null };
-let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {}, UPD = {};
+const S = { minRating: 0, era: 1950, layers: { paths: true, hot: true, wind: false, hail: false, flood: false, warn: true, shelters: true }, sel: null, pin: null, spot: null };
+let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {}, UPD = {}, SHEL = null;
 
 // ---------- boot
 (async function boot() {
@@ -63,11 +63,12 @@ let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {}, UPD = {};
     return o;
   });
   const opt = [];
+  opt.push(getJSON('data/shelters.json').then(d => { SHEL = d; }).catch(() => {}));
   opt.push(getJSON('data/meta.json').then(d => { UPD = d || {}; }).catch(() => {}));
   if (FEATURES.wind) opt.push(getJSON('data/wind.json').then(d => { WIND = d; }).catch(() => {}));
   if (FEATURES.hail) opt.push(getJSON('data/hail.json').then(d => { HAIL = d; }).catch(() => {}));
   await Promise.all(opt);
-  initMap(); initControls(); renderAll(); readLink();
+  initMap(); initControls(); initSearch(); renderAll(); readLink();
   if (FEATURES.warn) loadAlerts(); else $('#alerts').hidden = true;
   renderNotes();
 })().catch(err => {
@@ -80,7 +81,7 @@ const activeMap = () => active().filter(t => t.m >= S.minRating);
 const yearsLabel = () => `${Math.max(S.era, META.years[0])}–${META.years[1]}`;
 
 // ---------- map
-let map, hotLayer, trkLayer, ptLayer, windLayer, hailLayer, floodLayer, warnLayer, townLayer, ringLayer, renderer, hotRenderer;
+let shelterLayer, map, hotLayer, trkLayer, ptLayer, windLayer, hailLayer, floodLayer, warnLayer, townLayer, ringLayer, renderer, hotRenderer;
 function initMap() {
   map = L.map('map', { zoomControl: true, preferCanvas: true, tap: true }).setView(C, 10);
   L.tileLayer(TILE_URL, { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
@@ -97,6 +98,7 @@ function initMap() {
   windLayer = L.layerGroup(); hailLayer = L.layerGroup();
   warnLayer = L.layerGroup().addTo(map); warnLayer._r = warnRenderer;
   townLayer = L.layerGroup().addTo(map);
+  shelterLayer = L.layerGroup().addTo(map);
   [10, 20, 30].forEach(r => L.circle(C, { radius: r * 1609.34, renderer, interactive: false, color: css('--muted'), weight: 1, dashArray: '2 6', fill: false }).addTo(ringLayer));
   if (FEATURES.flood) {
     const FloodTiles = L.TileLayer.extend({
@@ -108,7 +110,9 @@ function initMap() {
     floodLayer = new FloodTiles('', { opacity: 0.5, pane: 'flood', minZoom: 11, maxZoom: 18, attribution: 'Flood zones: <a href="https://msc.fema.gov/portal/home">FEMA</a>' });
   }
   map.on('click', e => checkSpot(e.latlng.lat, e.latlng.lng));
-  map.on('zoomend', () => { drawTowns(); if (S.layers.flood) renderLegend(); });
+  const fadeHot = () => { const z = map.getZoom(); map.getPane('hot').style.opacity = z >= 14 ? 0.35 : z >= 12 ? 0.6 : 1; };
+  map.on('zoomend', () => { drawTowns(); fadeHot(); if (S.layers.flood) renderLegend(); });
+  fadeHot();
   drawTowns();
   const loc = L.control({ position: 'topleft' });
   loc.onAdd = () => { const b = L.DomUtil.create('button', 'btn ghost'); b.type = 'button'; b.textContent = 'My location'; b.style.background = 'var(--surface)'; b.style.marginTop = '4px';
@@ -175,6 +179,15 @@ function drawPoints(kind) {
   });
   layer.addTo(map);
 }
+function drawShelters() {
+  shelterLayer.clearLayers();
+  if (!SHEL || !S.layers.shelters) return;
+  const icon = L.divIcon({ className: '', html: '<span class="shelter-ic"></span>', iconSize: [20, 20], iconAnchor: [10, 10] });
+  SHEL.shelters.forEach(sh => L.marker([sh.lat, sh.lon], { icon, title: sh.name, keyboard: true }).on('click', () => showShelter(sh)).addTo(shelterLayer));
+}
+function showShelter(sh) {
+  panelMsg(`Public storm shelter: ${esc(sh.name)}`, `${esc(sh.addr)}. Opens only when Bradley County activates its shelters for severe weather. ${esc(sh.pets)}.${sh.note ? ' ' + esc(sh.note) : ''}`);
+}
 function drawFlood() { if (!floodLayer) return; S.layers.flood ? floodLayer.addTo(map) : map.removeLayer(floodLayer); }
 
 // ---------- legend
@@ -183,6 +196,7 @@ function renderLegend() {
   const sw = [0, 1, 2, 3, 4].map(m => `<span class="sw"><i style="height:${EFW[m]}px;background:var(--ef${m})"></i>${m}</span>`).join('');
   let h = `<div class="row"><span>Rating (F/EF)</span>${sw}</div>`;
   if (S.layers.hot) h += `<div class="row"><span>Paths within 2 mi</span><span>2</span><span class="ramp" style="background:linear-gradient(90deg,${ramp.join(',')})"></span><span>${hotMax}</span></div>`;
+  if (S.layers.shelters && SHEL) h += `<div class="row"><span class="shkey"></span><span>Public storm shelter (opens when activated)</span></div>`;
   if (S.layers.wind && WIND) h += `<div class="row"><span class="dotkey" style="background:var(--wind)"></span><span>Damaging wind report</span></div>`;
   if (S.layers.hail && HAIL) h += `<div class="row"><span class="dotkey" style="background:var(--hail)"></span><span>Hail report (1 in or larger)</span></div>`;
   if (S.layers.flood && floodLayer) h += `<div class="row"><span>Flood zones</span><span class="sw"><i style="height:10px;background:rgb(0,230,255)"></i>High risk</span><span class="sw"><i style="height:10px;background:rgb(255,128,0)"></i>Moderate</span><span class="sw"><i style="height:10px;background:repeating-linear-gradient(135deg,rgb(255,0,0) 0 3px,transparent 3px 6px)"></i>Floodway</span>${map.getZoom() < 11 ? '<span>· zoom in to see them</span>' : ''}</div>`;
@@ -252,6 +266,7 @@ function renderSpot() {
   if (s.wind3 !== null) facts += `<li><span>Wind reports</span><span>${s.wind3} within 3 mi${s.windMax ? `, strongest ${s.windMax} mph` : ''}</span></li>`;
   if (s.hail3 !== null) facts += `<li><span>Hail reports</span><span>${s.hail3} within 3 mi${s.hailMax ? `, largest ${s.hailMax} in` : ''}</span></li>`;
   if (FEATURES.flood) facts += `<li><span>Flood zone</span><span>${esc(floodText(sp.flood))}</span></li>`;
+  if (SHEL) { const ns = SHEL.shelters.map(sh => ({ sh, d: Math.hypot(X(sh.lon) - X(sp.lon), Y(sh.lat) - Y(sp.lat)) })).sort((a, b) => a.d - b.d)[0]; facts += `<li><span>Nearest shelter</span><span>${esc(ns.sh.name)}, ${ns.d.toFixed(1)} mi straight-line</span></li>`; }
   facts += `<li><span>To downtown</span><span>${s.down.toFixed(1)} mi</span></li>`;
   $('#panel').innerHTML = `
     <div class="t">${sp.label ? esc(sp.label) : 'This spot'} <span class="s" style="font-family:var(--font-body);font-size:.8rem">${sp.lat.toFixed(4)}, ${sp.lon.toFixed(4)} · ${yearsLabel()}</span></div>
@@ -442,18 +457,20 @@ function initControls() {
   if (WIND) $('[data-layer="wind"]').hidden = false;
   if (HAIL) $('[data-layer="hail"]').hidden = false;
   if (floodLayer) $('[data-layer="flood"]').hidden = false;
+  if (SHEL) $('[data-layer="shelters"]').hidden = false;
   document.querySelectorAll('[data-min]').forEach(b => b.onclick = () => { S.minRating = +b.dataset.min; S.sel = null; syncChips(); drawTracks(); drawHot(); renderLegend(); if (!S.spot) panelDefault(); });
   document.querySelectorAll('[data-era]').forEach(b => b.onclick = () => { S.era = +b.dataset.era; S.sel = null; syncChips(); renderAll(); });
   document.querySelectorAll('[data-layer]').forEach(b => b.onclick = () => {
     const k = b.dataset.layer; S.layers[k] = !S.layers[k]; syncChips();
     if (k === 'paths') drawTracks(); if (k === 'hot') drawHot(); if (k === 'wind' || k === 'hail') drawPoints(k); if (k === 'flood') drawFlood();
+    if (k === 'shelters') drawShelters();
     if (k === 'warn') S.layers.warn ? warnLayer.addTo(map) : map.removeLayer(warnLayer);
     renderLegend();
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
 }
 function renderAll() {
-  drawHot(); drawTracks(); drawPoints('wind'); drawPoints('hail'); drawFlood(); renderLegend();
+  drawHot(); drawTracks(); drawPoints('wind'); drawPoints('hail'); drawFlood(); drawShelters(); renderLegend(); renderReady();
   renderTiles(); renderPlaces(); renderDays(); renderMonths(); renderTable(); renderCompare();
   if (S.spot) renderSpot(); else panelDefault();
 }
@@ -489,4 +506,59 @@ function readLink() {
     $('#noshared').onclick = () => div.remove();
     setTimeout(() => div.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
   }
+}
+
+// ---------- address search (U.S. Census Bureau geocoder, JSONP because it sends no CORS headers)
+let geoSeq = 0;
+function censusGeocode(address) {
+  return new Promise((resolve, reject) => {
+    const cb = `ctmGeo${++geoSeq}`, sc = document.createElement('script');
+    const done = () => { delete window[cb]; sc.remove(); clearTimeout(t); };
+    const t = setTimeout(() => { done(); reject(new Error('timeout')); }, 12000);
+    window[cb] = j => { done(); resolve(j); };
+    sc.onerror = () => { done(); reject(new Error('network')); };
+    const q = new URLSearchParams({ address, benchmark: 'Public_AR_Current', format: 'jsonp', callback: cb });
+    sc.src = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?${q}`;
+    document.head.appendChild(sc);
+  });
+}
+const titleCase = s => s.toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase()).replace(/\b(Nw|Ne|Sw|Se|Tn|Ga)\b/g, m => m.toUpperCase());
+function initSearch() {
+  const form = $('#search'), msg = $('#searchmsg'), input = $('#addr');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    let q = input.value.trim(); if (!q) return;
+    const town = TOWNS.find(t => t.name.toLowerCase().replace(', ga', '') === q.toLowerCase().replace(/,?\s*(tn|tennessee|ga|georgia)$/, '').trim());
+    if (town) { msg.textContent = ''; map.setView([town.lat, town.lon], 12); checkSpot(town.lat, town.lon, town.name); return; }
+    if (!q.includes(',')) q += ', Cleveland, TN';
+    msg.textContent = 'Looking up the address…';
+    try {
+      const j = await censusGeocode(q), m = (j.result && j.result.addressMatches) || [];
+      if (!m.length) { msg.textContent = 'No match. Include the street number, city and state, like “155 Broad St NW, Cleveland, TN”.'; return; }
+      const { x: lon, y: lat } = m[0].coordinates, name = titleCase(m[0].matchedAddress.split(',')[0]);
+      const far = Math.hypot(X(lon), Y(lat)) > RADIUS;
+      msg.textContent = `${titleCase(m[0].matchedAddress)}${m.length > 1 ? ` (best of ${m.length} matches)` : ''}${far ? ' · this is outside the 40-mile area this map covers' : ''}`;
+      map.setView([lat, lon], 15); checkSpot(lat, lon, name);
+      $('#map').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      msg.textContent = 'The address lookup didn’t respond. Try again, or tap the spot on the map instead.';
+    }
+  });
+}
+
+// ---------- readiness section
+function renderReady() {
+  const el = $('#ready'); if (!el) return;
+  let h = `<div class="box"><h3>NOAA Weather Radio</h3>
+    <ul><li>Station: Chattanooga, call sign WXK-48, on <b>162.550 MHz</b>. It serves Bradley County.</li>
+    <li>To get alerts only for Bradley County, program the radio with county code <b>047011</b>.</li></ul>
+    <div class="s">A weather radio sounds an alarm for warnings even at night, when about a third of the tornadoes on this map touched down.</div></div>`;
+  if (SHEL) {
+    h += `<div class="box"><h3>Public storm shelters</h3>
+      <div>Bradley County opens these four “Ready Room” shelters only when it activates them for a severe weather threat. They stay open until the threat passes.</div>
+      <ul>${SHEL.shelters.map((sh, i) => `<li><b>${esc(sh.name)}</b>, ${esc(sh.addr)}. ${esc(sh.pets)}. <button class="linkish" data-sh="${i}">Show on map</button></li>`).join('')}</ul>
+      <div class="s">From Bradley County shelter announcements reported by WDEF, the Chattanooga Times Free Press and the Chattanoogan. Check with Bradley County Emergency Management before relying on them; they aren’t updated automatically.</div></div>`;
+  }
+  el.innerHTML = h;
+  el.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => { const sh = SHEL.shelters[+b.dataset.sh]; S.layers.shelters = true; syncChips(); drawShelters(); map.setView([sh.lat, sh.lon], 14); showShelter(sh); $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
 }

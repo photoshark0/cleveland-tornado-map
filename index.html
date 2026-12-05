@@ -45,9 +45,16 @@
           <button class="chip" data-layer="wind" aria-pressed="false" hidden><i style="background:var(--wind)"></i>Wind</button>
           <button class="chip" data-layer="hail" aria-pressed="false" hidden><i style="background:var(--hail)"></i>Hail</button>
           <button class="chip" data-layer="flood" aria-pressed="false" hidden>Flood zones</button>
+          <button class="chip" data-layer="shelters" aria-pressed="true" hidden><i class="shkey"></i>Shelters</button>
           <button class="chip" data-layer="warn" aria-pressed="true" hidden>Warnings</button>
         </div>
       </div>
+      <form class="search" id="search" role="search">
+        <label for="addr" class="sr">Address to check</label>
+        <input id="addr" type="search" autocomplete="street-address" placeholder="Check an address, e.g. 155 Broad St NW, Cleveland, TN">
+        <button class="btn" type="submit">Check</button>
+      </form>
+      <div class="searchmsg" id="searchmsg" aria-live="polite"></div>
       <div id="map" role="region" aria-label="Street map with tornado paths around Cleveland, Tennessee"></div>
       <div class="maphint">Tap anywhere to check that spot · use “My location” when you’re visiting a house</div>
       <div class="legend" id="legend"></div>
@@ -62,6 +69,14 @@
     </div>
     <p>Save spots from the map to see them side by side. They stay in this browser on this device.</p>
     <div id="compare"></div>
+  </section>
+
+  <section aria-labelledby="rh">
+    <div>
+      <div class="eyebrow">Be ready</div>
+      <h2 id="rh">Getting warnings and finding shelter in Bradley County</h2>
+    </div>
+    <div class="ready" id="ready"></div>
   </section>
 
   <section aria-labelledby="ph">

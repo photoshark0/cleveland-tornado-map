@@ -1,0 +1,34 @@
+{
+ "source": "Bradley County storm shelter lists published by the county and reported by WDEF, the Chattanooga Times Free Press and the Chattanoogan. Not updated automatically.",
+ "shelters": [
+  {
+   "name": "Fire Station 11 (Minnis Rd)",
+   "addr": "365 Minnis Rd NE, Cleveland, TN 37323",
+   "lat": 35.1521,
+   "lon": -84.82248,
+   "pets": "No pets inside the safe room; service animals allowed"
+  },
+  {
+   "name": "Fire Station 12 (Dalton Pike at Waterville)",
+   "addr": "3715 Dalton Pike, Cleveland, TN 37323",
+   "lat": 35.10624,
+   "lon": -84.86408,
+   "pets": "No pets inside the safe room; service animals allowed",
+   "note": "Some county releases list this station as 2015 New St."
+  },
+  {
+   "name": "Fire Station 13 (Georgetown Rd at Hopewell)",
+   "addr": "5345 Georgetown Rd NW, Cleveland, TN 37312",
+   "lat": 35.23317,
+   "lon": -84.88673,
+   "pets": "No pets inside the safe room; service animals allowed"
+  },
+  {
+   "name": "Walker Valley High School",
+   "addr": "750 Lauderdale Memorial Hwy, Cleveland, TN 37312",
+   "lat": 35.2748,
+   "lon": -84.78695,
+   "pets": "No pets on site; service animals allowed"
+  }
+ ]
+}

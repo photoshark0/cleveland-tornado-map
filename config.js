@@ -51,6 +51,7 @@
       'Wind and hail: NOAA Storm Prediction Center reports, 1955–2025, plus preliminary 2026 reports from National Weather Service offices via the Iowa Environmental Mesonet. Hail is limited to 1 inch or larger. Wind speeds are converted from knots; many are estimates. Reports depend on someone seeing and reporting damage, so towns and roads tend to have more of them than open country.',
       'Surveyed paths: National Weather Service Damage Assessment Toolkit, which covers some tornadoes since 2017 in this area. NWS calls this data preliminary.',
       'Flood zones: FEMA National Flood Hazard Layer, loaded live. Blue is high risk (1% chance of flooding each year), orange is moderate (0.2%), red stripes are the floodway. A flood zone check is a starting point; confirm with the county or a flood certification before buying.',
+      'Address search uses the U.S. Census Bureau geocoder, so the addresses you type are sent to the Census Bureau. Addresses are matched to street ranges, so a pin can land a little off from the house.',
       'Warnings: National Weather Service, loaded live for Bradley, Hamilton, Polk, McMinn, Meigs, Whitfield, Murray and Catoosa counties. Don’t rely on this page for safety; use a weather radio or phone alerts.'
     ]
   };

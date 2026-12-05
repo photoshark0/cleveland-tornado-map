@@ -68,6 +68,10 @@ button.chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-b
 button.chip:focus-visible, button.btn:focus-visible, .place:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.btn { font: inherit; font-size: .88rem; font-weight: 600; padding: 7px 14px; min-height: 36px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--surface); cursor: pointer; }
 button.btn.ghost { background: transparent; color: var(--accent); }
+.search { display: flex; gap: 8px; padding: 12px 12px 0; }
+.search input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: .92rem; padding: 7px 10px; min-height: 38px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.searchmsg { font-size: .82rem; color: var(--ink-2); padding: 4px 12px 8px; min-height: 1.2em; }
+.searchmsg:empty { padding: 0 12px 8px; min-height: 0; }
 #map { height: min(72vh, 620px); width: 100%; background: var(--line); }
 .leaflet-container { font-family: var(--font-body); }
 .maphint { font-size: .8rem; color: var(--muted); padding: 8px 12px 0; }
@@ -144,3 +148,14 @@ td.num, th.num { text-align: right; }
 .notes ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .leaflet-popup-content { font-family: var(--font-body); font-size: 13px; line-height: 1.4; margin: 10px 12px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+
+/* shelters + readiness */
+.shkey, .shelter-ic { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--ok); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--ink); }
+.shelter-ic { width: 16px; height: 16px; }
+button.chip i.shkey { border-radius: 3px; width: 11px; height: 11px; }
+.ready { display: grid; gap: 10px; }
+.ready .box { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; font-size: .92rem; }
+.ready .box h3 { font-size: 1.15rem; }
+.ready ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
+.ready .s { color: var(--ink-2); font-size: .85rem; }
+.ready button.linkish { font: inherit; border: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; padding: 0; }

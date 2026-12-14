@@ -14,3 +14,5 @@ An interactive map of tornado, damaging wind and hail history within 40 miles of
 - Map tiles: © OpenStreetMap contributors.
 
 A GitHub Action rebuilds the files in `data/` from those sources every Monday and republishes the site (`data/shelters.json` is edited by hand); `app.js` and `config.js` run the page.
+
+When you change `style.css`, `config.js` or `app.js`, bump the `?v=` number on their links in `index.html` so returning visitors get the new files instead of a cached copy.

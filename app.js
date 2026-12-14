@@ -78,7 +78,8 @@ let TOR = [], TOWNS = [], WIND = null, HAIL = null, META = {}, UPD = {}, SHEL = 
 
 const active = () => TOR.filter(t => t.yr >= S.era);
 const activeMap = () => active().filter(t => t.m >= S.minRating);
-const yearsLabel = () => `${Math.max(S.era, META.years[0])}–${META.years[1]}`;
+const lastYear = () => Math.max(META.years[1], ...TOR.map(t => t.yr));
+const yearsLabel = () => `${Math.max(S.era, META.years[0])}–${lastYear()}`;
 
 // ---------- map
 let shelterLayer, map, hotLayer, trkLayer, ptLayer, windLayer, hailLayer, floodLayer, warnLayer, townLayer, ringLayer, renderer, hotRenderer;
@@ -186,7 +187,7 @@ function drawShelters() {
   SHEL.shelters.forEach(sh => L.marker([sh.lat, sh.lon], { icon, title: sh.name, keyboard: true }).on('click', () => showShelter(sh)).addTo(shelterLayer));
 }
 function showShelter(sh) {
-  panelMsg(`Public storm shelter: ${esc(sh.name)}`, `${esc(sh.addr)}. Opens only when Bradley County activates its shelters for severe weather. ${esc(sh.pets)}.${sh.note ? ' ' + esc(sh.note) : ''}`);
+  panelMsg(`Public storm shelter: ${esc(sh.name)}`, `${esc(sh.addr)}. Opens only when the Cleveland-Bradley County Office of Emergency Management opens its Storm Ready Rooms for severe weather. ${esc(sh.pets)}.${sh.note ? ' ' + esc(sh.note) : ''}`);
 }
 function drawFlood() { if (!floodLayer) return; S.layers.flood ? floodLayer.addTo(map) : map.removeLayer(floodLayer); }
 
@@ -219,10 +220,11 @@ function selectTrack(t) {
   const w = t.w ? `, up to ${t.w} yd wide` : '';
   const size = t.xy.length === 1 ? `Touchdown point only; ${t.len} mi path recorded` : `${t.len} mi path${w}`;
   const src = t.path ? 'Path traced from the National Weather Service damage survey.' : (t.xy.length > 1 ? 'Drawn as a straight line from start to end.' : '');
+  const pre = t.src === 'prelim' ? ' Preliminary: details may change when NOAA publishes the official record.' : '';
   $('#panel').innerHTML = `
     <div class="t">${pillFor(t)}${fmtDate(t.ld, true)}${t.lt ? ' · ' + t.lt : ''}</div>
     <div class="s">${size}. ${plural(t.f, 'death')}, ${plural(t.i, 'injury')} along the whole path.</div>
-    <div class="s">${t.dist < 0.5 ? 'Passed through downtown Cleveland' : `Came within ${t.dist.toFixed(1)} mi of downtown Cleveland`}${t.st ? ' · started in ' + t.st : ''}. ${src}</div>
+    <div class="s">${t.dist < 0.5 ? 'Passed through downtown Cleveland' : `Came within ${t.dist.toFixed(1)} mi of downtown Cleveland`}${t.st ? ' · started in ' + t.st : ''}. ${src}${pre}</div>
     <div class="row-actions">${S.spot ? '<button class="chip" id="back">Back to this spot</button>' : ''}<button class="chip" id="clr">Clear selection</button></div>`;
   $('#clr').onclick = clearSel; if (S.spot) $('#back').onclick = () => { S.sel = null; drawTracks(); renderSpot(); };
 }
@@ -278,7 +280,7 @@ function renderSpot() {
     </div>
     <ul class="facts">${facts}</ul>
     ${s.nearest.length ? `<div class="row-actions"><span class="s">Nearest paths:</span>${s.nearest.map(o => `<button class="chip" data-trk="${o.t.id}">${scaleName(o.t)} · ${o.t.yr} · ${o.d.toFixed(1)} mi</button>`).join('')}</div>` : ''}
-    <div class="row-actions"><input id="spotname" maxlength="40" placeholder="Name this place, e.g. 123 Oak St" value="${esc(sp.label || '')}" aria-label="Place name"><button class="btn" id="savespot">Save to compare</button><button class="chip" id="sharespot">Share link</button><button class="chip" id="clearspot">Clear</button></div><div id="sharebox"></div>`;
+    <div class="row-actions"><input id="spotname" maxlength="40" placeholder="Name this place, e.g. 123 Oak St" value="${esc(sp.label || '')}" aria-label="Place name">${listPlaces().some(p => Math.abs(p.lat - sp.lat) < 1e-5 && Math.abs(p.lon - sp.lon) < 1e-5) ? '<button class="btn" id="savespot" disabled>Saved</button>' : '<button class="btn" id="savespot">Save to compare</button>'}<button class="chip" id="sharespot">Share link</button><button class="chip" id="clearspot">Clear</button></div><div id="sharebox"></div>`;
   document.querySelectorAll('[data-trk]').forEach(b => b.onclick = () => selectTrack(TOR[+b.dataset.trk]));
   $('#savespot').onclick = () => { savePlace($('#spotname').value.trim() || `Spot ${listPlaces().length + 1}`, sp.lat, sp.lon, sp.flood); };
   $('#sharespot').onclick = () => { const q = new URLSearchParams({ at: `${sp.lat.toFixed(5)},${sp.lon.toFixed(5)}`, z: map.getZoom() }); const nm = $('#spotname').value.trim(); if (nm) q.set('n', nm); shareLink(q, $('#sharespot'), nm || 'A spot near Cleveland, TN'); };
@@ -337,8 +339,9 @@ function renderTiles() {
   const apr = a.filter(t => +t.ld.slice(5, 7) === 4).length;
   const night = a.filter(t => { const m = /^(\d+):\d+ (AM|PM)$/.exec(t.lt || ''); if (!m) return false; let h = +m[1] % 12 + (m[2] === 'PM' ? 12 : 0); return h >= 20 || h < 6; }).length;
   const timed = a.filter(t => t.lt).length || 1;
+  const pre = a.filter(t => t.src === 'prelim').length;
   $('#tiles').innerHTML = `
-    <div class="tile"><b>${a.length}</b><span>tornadoes within 40 miles of downtown, ${yearsLabel()}</span></div>
+    <div class="tile"><b>${a.length}</b><span>tornadoes within 40 miles of downtown, ${yearsLabel()}${pre ? `, including ${pre} preliminary` : ''}</span></div>
     <div class="tile"><b>${n10.length}</b><span>came within 10 miles of downtown, and ${ef3} of those were rated F3/EF3 or stronger</span></div>
     <div class="tile"><b>${Math.round(apr / Math.max(1, a.length) * 100)}%</b><span>happened in April, and ${Math.round(night / timed * 100)}% struck at night (8 pm–6 am)</span></div>`;
   $('#yearspan').textContent = `Records ${yearsLabel()}${UPD.updated ? ' · data checked ' + fmtDate(UPD.updated) : ''}`;
@@ -393,7 +396,7 @@ function renderMonths() {
   const hi = m.indexOf(Math.max(...m));
   m.forEach((v, i) => {
     const x0 = Lp + i * bw + (bw - w) / 2, y0 = y(v), hgt = (H - B) - y0, rr = Math.min(4, hgt, w / 2);
-    if (v > 0) h += `<path class="mbar${i === hi ? ' hi' : ''}" d="M${x0},${H - B} V${y0 + rr} Q${x0},${y0} ${x0 + rr},${y0} H${x0 + w - rr} Q${x0 + w},${y0} ${x0 + w},${y0 + rr} V${H - B} Z"><title>${MLONG[i]}: ${v} tornadoes</title></path>`;
+    if (v > 0) h += `<path class="mbar${i === hi ? ' hi' : ''}" d="M${x0},${H - B} V${y0 + rr} Q${x0},${y0} ${x0 + rr},${y0} H${x0 + w - rr} Q${x0 + w},${y0} ${x0 + w},${y0 + rr} V${H - B} Z"><title>${MLONG[i]}: ${plural(v, 'tornado')}</title></path>`;
     h += `<text class="axis" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MONTHS[i]}</text>`;
     if (i === hi || i === 9) h += `<text class="val" x="${x0 + w / 2}" y="${y0 - 6}" text-anchor="middle">${v}</text>`;
   });
@@ -555,9 +558,9 @@ function renderReady() {
     <div class="s">A weather radio sounds an alarm for warnings even at night, when about a third of the tornadoes on this map touched down.</div></div>`;
   if (SHEL) {
     h += `<div class="box"><h3>Public storm shelters</h3>
-      <div>Bradley County opens these four “Ready Room” shelters only when it activates them for a severe weather threat. They stay open until the threat passes.</div>
+      <div>The Cleveland-Bradley County Office of Emergency Management opens these four Storm Ready Rooms only when severe weather threatens. They stay open until the threat passes.</div>
       <ul>${SHEL.shelters.map((sh, i) => `<li><b>${esc(sh.name)}</b>, ${esc(sh.addr)}. ${esc(sh.pets)}. <button class="linkish" data-sh="${i}">Show on map</button></li>`).join('')}</ul>
-      <div class="s">From Bradley County shelter announcements reported by WDEF, the Chattanooga Times Free Press and the Chattanoogan. Check with Bradley County Emergency Management before relying on them; they aren’t updated automatically.</div></div>`;
+      <div class="s">Addresses and pet rules from the county’s <a href="${esc(SHEL.link || 'https://www.clevelandbradleytnoem.gov/shelters.html')}" target="_blank" rel="noopener">Storm Ready Rooms page</a>${SHEL.checked ? ` as listed in ${esc(SHEL.checked)}` : ''}. That page shows which rooms are open during a storm; this list isn’t updated automatically.</div></div>`;
   }
   el.innerHTML = h;
   el.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => { const sh = SHEL.shelters[+b.dataset.sh]; S.layers.shelters = true; syncChips(); drawShelters(); map.setView([sh.lat, sh.lon], 14); showShelter(sh); $('#map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });

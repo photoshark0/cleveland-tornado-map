@@ -324,7 +324,7 @@ function renderCompare() {
     const vals = st.map(f), min = num && st.length > 1 ? Math.min(...vals) : null;
     h += `<tr><th scope="row">${label}</th>${vals.map(v => `<td class="${num && v === min ? 'best' : ''}">${esc(v)}</td>`).join('')}</tr>`;
   });
-  h += `</tbody></table></div><p class="s" style="font-size:.8rem;color:var(--muted);margin-top:6px">Bold marks the lowest count in each row. Years: ${yearsLabel()}.</p><div class="row-actions" style="margin-top:8px"><button class="chip" id="shareplaces">Share these places</button></div><div id="sharebox2"></div>`;
+  h += `</tbody></table></div><p class="s" style="font-size:.8rem;color:var(--muted);margin-top:6px">${list.length > 1 ? 'Bold marks the lowest count in each row.' : 'Save another place to compare them side by side.'} Years: ${yearsLabel()}.</p><div class="row-actions" style="margin-top:8px"><button class="chip" id="shareplaces">Share these places</button></div><div id="sharebox2"></div>`;
   el.innerHTML = h;
   $('#shareplaces').onclick = () => { const q = new URLSearchParams({ places: list.map(p => [p.name.replace(/[~|]/g, ' '), p.lat.toFixed(5), p.lon.toFixed(5)].join('~')).join('|') }); shareLink(q, $('#shareplaces'), 'Places near Cleveland, TN', '#sharebox2'); };
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.set('ctm.places', listPlaces().filter(p => String(p.id) !== b.dataset.del)); renderCompare(); });

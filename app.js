@@ -21,7 +21,7 @@ const X = lon => (lon - C[1]) * KX;
 const Y = lat => (lat - C[0]) * KY;
 const toLatLng = (x, y) => [C[0] + y / KY, C[1] + x / KX];
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const plural = (n, w) => n === 1 ? `1 ${w}` : `${n} ${w === 'tornado' ? 'tornadoe' : w === 'injury' ? 'injurie' : w}s`;
 function fmtDate(s, long) {
@@ -470,7 +470,14 @@ function initControls() {
     if (k === 'warn') S.layers.warn ? warnLayer.addTo(map) : map.removeLayer(warnLayer);
     renderLegend();
   });
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!document.documentElement.dataset.theme) renderAll(); });
+  const syncTheme = () => { const t = document.documentElement.dataset.theme || 'auto'; document.querySelectorAll('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeSet === t)); };
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
+    const t = b.dataset.themeSet;
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('ctm.theme'); else localStorage.setItem('ctm.theme', t); } catch (e) { /* storage unavailable */ } syncTheme(); renderAll(); if (S.spot) renderSpot();
+  });
+  syncTheme();
 }
 function renderAll() {
   drawHot(); drawTracks(); drawPoints('wind'); drawPoints('hail'); drawFlood(); drawShelters(); renderLegend(); renderReady();
@@ -552,7 +559,23 @@ function initSearch() {
 // ---------- readiness section
 function renderReady() {
   const el = $('#ready'); if (!el) return;
-  let h = `<div class="box"><h3>NOAA Weather Radio</h3>
+  let h = `<div class="box"><h3>Watch or warning?</h3>
+    <ul><li><b>Tornado watch:</b> tornadoes are possible in and near the watch area. Review your plan, check your supplies and know where you’ll shelter.</li>
+    <li><b>Tornado warning:</b> a tornado has been sighted or shown on radar, and there’s imminent danger. Take shelter now.</li></ul>
+    <div class="s">Definitions from the <a href="https://www.weather.gov/safety/tornado-ww" target="_blank" rel="noopener">National Weather Service</a>. For the day’s storm risk, see the <a href="https://www.spc.noaa.gov/products/outlook/" target="_blank" rel="noopener">Storm Prediction Center outlook</a>.</div></div>
+    <div class="box"><h3>Where to shelter</h3>
+    <ul><li><b>At home:</b> go to a basement, safe room, or an interior room on the lowest floor, away from windows.</li>
+    <li><b>Mobile or manufactured home:</b> it isn’t safe in a tornado. Go to a sturdy building or a public shelter before the storm arrives.</li>
+    <li><b>In a car or outdoors:</b> get to the nearest sturdy building. If you can’t, stay down in the car and cover your head, or lie in a low spot like a ditch.</li></ul>
+    <div class="s">From the National Weather Service’s <a href="https://www.weather.gov/safety/tornado-during" target="_blank" rel="noopener">tornado safety page</a>.</div></div>
+    <div class="box"><h3>Get local alerts</h3>
+    <ul><li>Cleveland-Bradley County Emergency Management sends weather and safety alerts by text, email or voice call. <a href="https://www.clevelandbradleytnoem.gov/signup.html" target="_blank" rel="noopener">Sign up on the county’s alerts page</a>; it’s free, though your carrier may charge for texts.</li>
+    <li>Tornado warnings also go out automatically to phones in the warned area as <a href="https://www.weather.gov/wrn/wea" target="_blank" rel="noopener">Wireless Emergency Alerts</a>, with a special tone and vibration. No sign-up is needed; just don’t turn emergency alerts off.</li></ul></div>
+    <div class="box"><h3>Buying or building here</h3>
+    <ul><li>A storm safe room can protect a household even in a strong tornado. FEMA’s <a href="https://www.fema.gov/safe-rooms" target="_blank" rel="noopener">safe room page</a> covers the design standards; check with the local building official about permits.</li>
+    <li>The flood zone in a spot check is FEMA’s map only. Ask the seller about past flooding and get a flood insurance quote before you buy.</li>
+    <li>Use “Since 1990” when comparing places; older records are less complete.</li></ul></div>
+    <div class="box"><h3>NOAA Weather Radio</h3>
     <ul><li>Station: Chattanooga, call sign WXK-48, on <b>162.550 MHz</b>. It serves Bradley County.</li>
     <li>To get alerts only for Bradley County, program the radio with county code <b>047011</b>.</li></ul>
     <div class="s">A weather radio sounds an alarm for warnings even at night, when about a third of the tornadoes on this map touched down.</div></div>`;

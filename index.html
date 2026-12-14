@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
+<script>try { const t = localStorage.getItem('ctm.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
 <main>
@@ -17,6 +18,7 @@
     <div class="eyebrow">Bradley County, Tennessee · <span id="yearspan">NOAA records</span></div>
     <h1>Tornadoes around Cleveland, TN</h1>
     <p class="dek">Every recorded tornado within 40 miles of downtown Cleveland, plus damaging wind, hail, flood zones and live warnings. Tap anywhere on the map to check a spot, then save it to compare places.</p>
+    <div class="theme" role="group" aria-label="Color theme"><span>Theme</span><button class="chip" data-theme-set="auto" aria-pressed="true">Auto</button><button class="chip" data-theme-set="light" aria-pressed="false">Light</button><button class="chip" data-theme-set="dark" aria-pressed="false">Dark</button></div>
   </header>
 
   <div class="alerts" id="alerts" aria-live="polite"><div class="t"><span class="dot"></span>Checking current weather warnings…</div></div>

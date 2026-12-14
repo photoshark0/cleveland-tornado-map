@@ -17,16 +17,27 @@
   --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
   --font-body: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* Dark colors: follow the device setting unless the visitor picked Light or Dark (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #0f1112; --surface: #17191b; --ink: #eef0ee; --ink-2: #b8bec1; --muted: #8a9195;
     --line: #2b3033; --accent: #74b6d2; --warn: #ff8a80; --warn-bg: #3a1a17; --ok: #8fd19e;
     --ef0: #b4481c; --ef1: #d0602a; --ef2: #e5804f; --ef3: #efa47c; --ef4: #f8cbb0;
     --wind: #b7a3f0; --hail: #5fd0c5;
   }
-  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
+  :root:not([data-theme="light"]) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 }
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1112; --surface: #17191b; --ink: #eef0ee; --ink-2: #b8bec1; --muted: #8a9195;
+    --line: #2b3033; --accent: #74b6d2; --warn: #ff8a80; --warn-bg: #3a1a17; --ok: #8fd19e;
+    --ef0: #b4481c; --ef1: #d0602a; --ef2: #e5804f; --ef3: #efa47c; --ef4: #f8cbb0;
+    --wind: #b7a3f0; --hail: #5fd0c5;
+}
+:root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
+.theme { display: inline-flex; gap: 4px; align-items: center; margin-top: 12px; font-size: .85rem; color: var(--muted); flex-wrap: wrap; }
+.theme button.chip { min-height: 30px; padding: 3px 10px; font-size: .8rem; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }

@@ -429,6 +429,34 @@ function renderHours(a) {
   const night = hr.slice(0, 6).concat(hr.slice(20)).reduce((x, y) => x + y, 0);
   $('#hourtext').textContent = known ? `${night} of ${known} tornadoes with a recorded time touched down between 8 PM and 6 AM (the shaded hours, Eastern time). The busiest hour was ${hourName(hi)} to ${hourName((hi + 1) % 24)}. Storms after dark are harder to see, so a weather radio or phone alerts that wake you up matter here.` : '';
 }
+function renderTable() {
+  const a = active(), tb = $('#tbl tbody'); tb.innerHTML = '';
+  $('#tsum').textContent = `All ${a.length} tornadoes as a table`;
+  a.slice().sort((p, q) => q.ld.localeCompare(p.ld)).forEach(t => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${fmtDate(t.ld)}</td><td>${scaleName(t)}</td><td class="num">${t.dist.toFixed(1)} mi</td><td class="num">${t.len} mi</td><td class="num">${t.w ? t.w + ' yd' : '–'}</td><td class="num">${t.f}</td><td class="num">${t.i}</td><td>${t.src === 'prelim' ? 'Preliminary' : t.src === 'nws' ? 'NWS survey' : 'SPC'}</td>`;
+    tb.appendChild(tr);
+  });
+}
+function renderNotes() {
+  const n = [
+    `Tornadoes: NOAA Storm Prediction Center database (${esc(META.source)}), ${META.years[0]}–${META.years[1]}${META.extra ? '; ' + esc(META.extra) : ''}.`,
+    'Most paths are drawn as straight lines between the recorded start and end points; real paths curve. Paths marked “NWS survey” follow the National Weather Service’s traced damage path. Tornadoes with only a touchdown point show as dots.',
+    'Ratings before 2007 use the original Fujita (F) scale, shown on the same 0–5 scale as today’s Enhanced Fujita (EF) ratings. Older records were often placed at a town center and rated less consistently.',
+    'Weak tornadoes were badly undercounted before Doppler radar arrived in the 1990s. Use “Since 1990” for the more complete record.',
+    'Hotspots count how many paths passed within 2 miles of each point. Spot checks measure from the nearest point on each path. Neither is a forecast for any single address.'
+  ];
+  (FEATURES.notes || []).forEach(x => n.push(x));
+  if (UPD.updated) {
+    const y = (UPD.prelim_from || '').slice(0, 4);
+    n.push(UPD.prelim_tornadoes ? `${plural(UPD.prelim_tornadoes, 'tornado')} since January 1, ${y} come from preliminary National Weather Service reports and may change when NOAA publishes the official record.` : `As of ${fmtDate(UPD.updated)}, preliminary National Weather Service reports show no tornadoes within 40 miles since January 1, ${y}. The official record for ${y} isn’t out yet.`);
+    n.push(`The data is checked automatically every Monday; last checked ${fmtDate(UPD.updated)}.`);
+  }
+  n.push('Map tiles © OpenStreetMap contributors. Saved places stay in your browser only.');
+  $('#notes').innerHTML = n.map(x => `<li>${x}</li>`).join('');
+}
+
+// ---------- live alerts (NWS)
 async function loadAlerts() {
   const el = $('#alerts');
   try {

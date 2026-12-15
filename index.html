@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="style.css?v=20261214b">
+<link rel="stylesheet" href="style.css?v=20261215">
 <script>try { const t = localStorage.getItem('ctm.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -23,9 +23,13 @@
 
   <div class="alerts" id="alerts" aria-live="polite"><div class="t"><span class="dot"></span>Checking current weather warnings…</div></div>
 
+  <div class="outlook" id="outlook" aria-live="polite" hidden></div>
+
+  <div class="reportbar" id="reportbar"><b>Printable report</b><button class="btn" id="printnow">Print</button><button class="chip" id="exitreport">Back to the full map</button></div>
+
   <div class="tiles" id="tiles"></div>
 
-  <section aria-labelledby="maph">
+  <section class="mapsec" aria-labelledby="maph">
     <h2 id="maph" class="sr">Map</h2>
     <div class="card">
       <div class="controls">
@@ -107,6 +111,8 @@
     </div>
     <div class="chartcard"><svg id="months" viewBox="0 0 640 220" role="img" aria-label="Tornadoes by month within 40 miles"></svg></div>
     <p id="whentext"></p>
+    <div class="chartcard"><svg id="hours" viewBox="0 0 640 220" role="img" aria-label="Tornadoes by hour of day, Eastern time"></svg></div>
+    <p id="hourtext"></p>
   </section>
 
   <details>
@@ -118,9 +124,10 @@
     <h2 id="nh" style="font-size:1.25rem">About this data</h2>
     <ul id="notes"></ul>
   </section>
+  <p class="printnote" id="printnote"></p>
 </main>
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="config.js?v=20261214b"></script>
-<script src="app.js?v=20261214b"></script>
+<script src="config.js?v=20261215"></script>
+<script src="app.js?v=20261215"></script>
 </body>
 </html>
